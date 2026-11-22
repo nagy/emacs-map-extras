@@ -67,6 +67,7 @@
             }:
             melpaBuild {
               pname = "map-extras";
+              preferLocalBuild = true;
               inherit version;
 
               src = pkgs.lib.cleanSource ./.;
