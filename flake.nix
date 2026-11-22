@@ -136,7 +136,7 @@
           # buildable package forever.
           mkLint =
             { src }:
-            pkgs.runCommand "map-extras-lint"
+            pkgs.runCommandLocal "map-extras-lint"
               {
                 nativeBuildInputs = [
                   (pkgs.emacsPackages.emacsWithPackages (epkgs: [
