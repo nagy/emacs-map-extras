@@ -8,6 +8,7 @@
 ;; Version: 0.1
 ;; Homepage: https://github.com/nagy/emacs-map-extras
 ;; Package-Requires: ((emacs "27.1"))
+;; SPDX-License-Identifier: AGPL-3.0-or-later
 ;;
 ;; This file is NOT part of GNU Emacs.
 ;;

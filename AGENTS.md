@@ -9,10 +9,15 @@ Emacs Lisp objects as maps: buffers, windows, processes, markers, URLs
 
 ## Build and test
 
-- `emacs --batch -L . -f batch-byte-compile map-extras.el && rm -f
-  map-extras.elc` — byte-compile before committing.
-- `checks.lint` — package-lint and checkdoc over `*.el test/*.el`. Test files
-  follow the same header, docstring and prefix rules as the package.
+- `nix flake check` — the gate. `flake.nix` takes the house Emacs build from
+  the `common` flake input: the package build byte-compiles with warnings as
+  errors, byte-compiles and runs `test/*-test.el` under ERT, and `checks.lint`
+  gates package-lint and checkdoc over `*.el test/*.el`. Test files follow the
+  same header, docstring and prefix rules as the package.
+- `nix develop` — Emacs with `ts` on the load path, plus the formatter.
+- `nix fmt` — the house treefmt settings; only nixfmt matches a file here,
+  because Elisp has no formatter in this stack and checkdoc plus package-lint
+  guard its style.
 
 ## Rules
 
@@ -22,8 +27,9 @@ Emacs Lisp objects as maps: buffers, windows, processes, markers, URLs
   fails `checks.lint`.
 - Name each `ert-deftest` with the package prefix,
   `map-extras-<unit>-<behavior>`.
-- The flake `checkPhase` loads `test/*-test.el` through a `failglob` glob, so a
-  new test file needs no flake edit. Do not hardcode test file names there.
+- The ERT phase, supplied by the `common` flake module, loads `test/*-test.el`
+  through a `failglob` glob, so a new test file needs no flake edit. Do not
+  hardcode test file names there.
 
 ## Conventions
 
