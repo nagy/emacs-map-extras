@@ -70,7 +70,7 @@
       (should (equal keys
                      (reverse '(name file-name point size window
                                      process narrowed directory
-                                     major-mode)))))))
+                                     major-mode last-name)))))))
 
 (ert-deftest map-extras-buffer-do-keys ()
   "`map-do' visits every documented buffer key."
@@ -81,7 +81,15 @@
       (should (member 'size keys))
       (should (member 'point keys))
       (should (member 'major-mode keys))
-      (should (member 'directory keys)))))
+      (should (member 'directory keys))
+      (should (member 'last-name keys)))))
+
+(ert-deftest map-extras-buffer-last-name ()
+  "`map-elt' reads `last-name'."
+  (with-temp-buffer
+    (let ((old (buffer-name)))
+      (rename-buffer "map-extras-last-name-test" t)
+      (should (equal (map-elt (current-buffer) 'last-name) old)))))
 
 (ert-deftest map-extras-buffer-elt-fast-path ()
   "`map-elt' with the default testfn reads one slot directly."
@@ -136,6 +144,15 @@
       (should (= (map-elt marker 'position) 5))
       (should (eq (map-elt marker 'buffer) (current-buffer))))))
 
+(ert-deftest map-extras-marker-last-position ()
+  "`map-elt' reads `last-position'."
+  (let* ((buffer (generate-new-buffer "map-extras-marker-last"))
+         (marker (with-current-buffer buffer
+                   (insert "abc")
+                   (copy-marker 2))))
+    (kill-buffer buffer)
+    (should (= (map-elt marker 'last-position) 2))))
+
 ;;; Keymap maps
 
 (defvar map-extras-tests-keymap (make-sparse-keymap))
@@ -183,9 +200,20 @@ lookup path."
   (should (keymapp (map-elt map-extras-tests-keymap 3))))
 
 (ert-deftest map-extras-window-put-errors ()
-  "`map-put!' on a window signals `user-error' (read-only)."
+  "`map-put!' on a window signals `user-error' for unsupported keys."
   (should-error (map-put! (selected-window) 'buffer (current-buffer))
                 :type 'user-error))
+
+(ert-deftest map-extras-window-cursor-type ()
+  "`map-elt' and `map-put!' handle window `cursor-type'."
+  (let ((window (selected-window)))
+    (should (eq (map-elt window 'cursor-type) (window-cursor-type window)))
+    (unwind-protect
+        (progn
+          (map-put! window 'cursor-type 'bar)
+          (should (eq (window-cursor-type window) 'bar))
+          (should (eq (map-elt window 'cursor-type) 'bar)))
+      (set-window-cursor-type window t))))
 
 (ert-deftest map-extras-frame-put-errors ()
   "`map-put!' on a frame signals `user-error' (read-only)."
@@ -193,9 +221,18 @@ lookup path."
                 :type 'user-error))
 
 (ert-deftest map-extras-thread-put-errors ()
-  "`map-put!' on a thread signals `user-error' (read-only)."
+  "`map-put!' on a thread signals `user-error' for unsupported keys."
   (should-error (map-put! (car (all-threads)) 'name "x")
                 :type 'user-error))
+
+(ert-deftest map-extras-thread-buffer-disposition ()
+  "`map-elt' and `map-put!' handle thread `buffer-disposition'."
+  (let ((thread (make-thread #'ignore "map-extras-thread-disposition")))
+    (should (equal (map-elt thread 'buffer-disposition)
+                   (thread-buffer-disposition thread)))
+    (map-put! thread 'buffer-disposition 'kill)
+    (should (eq (thread-buffer-disposition thread) 'kill))
+    (should (eq (map-elt thread 'buffer-disposition) 'kill))))
 
 (ert-deftest map-extras-marker-put-errors ()
   "`map-put!' on a marker signals `user-error' (read-only)."
@@ -292,7 +329,7 @@ lookup path."
   "`map-do' visits every thread key."
   (let (keys)
     (map-do (lambda (k _v) (push k keys)) (car (all-threads)))
-    (should (equal keys '(live name)))))
+    (should (equal keys '(buffer-disposition live name)))))
 
 ;;; Frame maps
 
@@ -308,6 +345,14 @@ lookup path."
     (should (integerp (map-elt frame 'height)))
     (should (eq (map-elt frame 'selected) t))
     (should (eq (map-elt frame 'nonexistent :sentinel) :sentinel))))
+
+(ert-deftest map-extras-frame-new-keys ()
+  "`map-elt' reads Emacs 31 frame keys."
+  (let ((frame (selected-frame)))
+    (should (eql (map-elt frame 'id) (frame-id frame)))
+    (should (equal (map-elt frame 'deletable) (frame-deletable-p frame)))
+    (should (eql (map-elt frame 'use-time) (frame-use-time frame)))
+    (should (eq (map-elt frame 'initial) (frame-initial-p frame)))))
 
 (ert-deftest map-extras-frame-do-skips-expensive-keys ()
   "`map-do' on a frame never hits the window-system-only accessors."
@@ -418,7 +463,7 @@ objects are identities, not snapshots; use `map-pairs' instead."
   "Derived map.el functions work over buffers."
   (with-temp-buffer
     (insert "hello")
-    (should (= (map-length (current-buffer)) 9))
+    (should (= (map-length (current-buffer)) 10))
     (should (equal (map-filter (lambda (k _) (memq k '(name size)))
                                (current-buffer))
                    (list (cons 'name (buffer-name)) '(size . 5))))
@@ -433,23 +478,24 @@ objects are identities, not snapshots; use `map-pairs' instead."
     (insert "0123456789")
     (goto-char 5)
     (let ((marker (point-marker)))
-      (should (equal (map-keys marker) '(position buffer)))
+      (should (equal (map-keys marker)
+                     '(position buffer last-position)))
       (should (equal (map-values marker)
-                     (list 5 (current-buffer))))
-      (should (= (map-length marker) 2)))))
+                     (list 5 (current-buffer) 5)))
+      (should (= (map-length marker) 3)))))
 
 (ert-deftest map-extras-derived-thread ()
   "Derived map.el functions work over threads."
   (let ((thread (make-thread #'ignore "derived-thread")))
     (should (equal (sort (map-keys thread) #'string<)
-                   '(live name)))
+                   '(buffer-disposition live name)))
     (should (map-contains-key thread 'name))
     (should (map-every-p (lambda (_ _) t) thread))))
 
 (ert-deftest map-extras-derived-frame ()
   "Derived map.el functions work over frames."
   (let ((frame (selected-frame)))
-    (should (= (map-length frame) 6))
+    (should (= (map-length frame) 10))
     (should (map-contains-key frame 'selected))
     (should (equal (map-filter (lambda (k _) (eq k 'selected)) frame)
                    (list (cons 'selected t))))))

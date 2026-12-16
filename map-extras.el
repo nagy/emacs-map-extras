@@ -7,7 +7,7 @@
 ;; Created: January 31, 2025
 ;; Version: 0.1
 ;; Homepage: https://github.com/nagy/emacs-map-extras
-;; Package-Requires: ((emacs "27.1"))
+;; Package-Requires: ((emacs "31.1"))
 ;; SPDX-License-Identifier: AGPL-3.0-or-later
 ;;
 ;; This file is NOT part of GNU Emacs.
@@ -65,29 +65,30 @@ directly without comparison.  Pass an explicit TESTFN (typically
 
 ;; Writability and supported operations, per type:
 ;;
-;; | type    | map-elt keys                     | map-put!        |
-;; |---------+----------------------------------+-----------------|
-;; | buffer  | name file-name point size window | name directory  |
-;; |         | process narrowed directory       |                 |
-;; |         | major-mode                       |                 |
-;; | overlay | start end buffer properties      | structural keys;|
-;; |         |                                  | others = overlay-put |
-;; | window  | buffer left right point          | read-only       |
-;; |         | parameters start                 |                 |
-;; | process | name id plist status buffer      | filter sentinel |
-;; |         | filter sentinel contact command  |                 |
-;; |         | mark                             |                 |
-;; | frame   | name title visible width height  | read-only       |
-;; |         | selected                         |                 |
-;; | thread  | name live                        | read-only       |
-;; | keymap  | single events (shallow)          | define-key      |
+;; | type    | map-elt keys                     | map-put!            |
+;; |---------+----------------------------------+---------------------|
+;; | buffer  | name file-name point size window | name directory      |
+;; |         | process narrowed directory       |                     |
+;; |         | major-mode last-name             |                     |
+;; | overlay | start end buffer properties      | structural keys;    |
+;; |         |                                  | others = overlay-put|
+;; | window  | buffer left right point          | cursor-type         |
+;; |         | parameters start cursor-type    |                     |
+;; | process | name id plist status buffer      | filter sentinel     |
+;; |         | filter sentinel contact command  |                     |
+;; |         | mark                             |                     |
+;; | frame   | name title visible width height  | read-only           |
+;; |         | selected id deletable use-time   |                     |
+;; |         | initial                          |                     |
+;; | thread  | name live buffer-disposition     | buffer-disposition  |
+;; | keymap  | single events (shallow)          | define-key          |
 ;; | char-table | characters, (FROM . TO) ranges| characters and ranges |
-;; | marker  | position buffer                  | read-only       |
-;; | url     | type user password host portspec | all keys        |
-;; |         | filename target attributes       |                 |
-;; | ts      | year month day hour minute second| read-only       |
-;; | EIEIO   | public bound slots               | public slots    |
-;; | struct  | slots via macro                  | opt-in :writable|
+;; | marker  | position buffer last-position    | read-only           |
+;; | url     | type user password host portspec | all keys            |
+;; |         | filename target attributes       |                     |
+;; | ts      | year month day hour minute second| read-only           |
+;; | EIEIO   | public bound slots               | public slots        |
+;; | struct  | slots via macro                  | opt-in :writable    |
 ;;
 ;; `map-copy' and `map-delete' are intentionally unsupported for the
 ;; object types below: these objects are identities (copying a buffer
@@ -166,6 +167,17 @@ NOTE, when non-nil, is appended to the `map-do' docstring."
 expensive attributes (e.g. `buffer-hash') must not be computed on
 every query.  Call `buffer-hash' directly when needed.")
 
+(cl-defmethod map-do :around (function (map buffer))
+  "Call FUNCTION on each key-value pair of the buffer MAP."
+  (cl-call-next-method)
+  (funcall function 'last-name (buffer-last-name map)))
+
+(cl-defmethod map-elt :around ((map buffer) key &optional _default testfn)
+  "Return MAP's value for KEY (a buffer), or DEFAULT if absent."
+  (if (and (eq key 'last-name) (not testfn))
+      (buffer-last-name map)
+    (cl-call-next-method)))
+
 ;;; Overlay
 
 (map-extras--define-map-type overlay "overlay" "Overlays"
@@ -191,6 +203,23 @@ every query.  Call `buffer-hash' directly when needed.")
   nil
   "`window-end' may force redisplay, so it is deliberately excluded
 from the iteration; call `window-end' directly when needed.")
+
+(cl-defmethod map-do :around (function (map window))
+  "Call FUNCTION on each key-value pair of the window MAP."
+  (cl-call-next-method)
+  (funcall function 'cursor-type (window-cursor-type map)))
+
+(cl-defmethod map-elt :around ((map window) key &optional _default testfn)
+  "Return MAP's value for KEY (a window), or DEFAULT if absent."
+  (if (and (eq key 'cursor-type) (not testfn))
+      (window-cursor-type map)
+    (cl-call-next-method)))
+
+(cl-defmethod map-put! :around ((map window) key value &optional _testfn)
+  "Set MAP's KEY to VALUE (a window), or defer for unsupported keys."
+  (if (eq key 'cursor-type)
+      (set-window-cursor-type map value)
+    (cl-call-next-method)))
 
 ;;; Process
 
@@ -225,11 +254,48 @@ the iteration; call it directly when needed.")
 `frame-monitor-attributes' and the *pixel-* geometries, which can
 force a round-trip with the window system.")
 
+(cl-defmethod map-do :around (function (map frame))
+  "Call FUNCTION on each key-value pair of the frame MAP."
+  (cl-call-next-method)
+  (funcall function 'id (frame-id map))
+  (funcall function 'deletable (frame-deletable-p map))
+  (funcall function 'use-time (frame-use-time map))
+  (funcall function 'initial (frame-initial-p map)))
+
+(cl-defmethod map-elt :around ((map frame) key &optional _default testfn)
+  "Return MAP's value for KEY (a frame), or DEFAULT if absent."
+  (if testfn
+      (cl-call-next-method)
+    (pcase key
+      ('id (frame-id map))
+      ('deletable (frame-deletable-p map))
+      ('use-time (frame-use-time map))
+      ('initial (frame-initial-p map))
+      (_ (cl-call-next-method)))))
+
 ;;; Thread
 
 (map-extras--define-map-type thread "thread" "Threads"
   ((name (thread-name map))
    (live (thread-live-p map))))
+
+(cl-defmethod map-do :around (function (map thread))
+  "Call FUNCTION on each key-value pair of the thread MAP."
+  (cl-call-next-method)
+  (funcall function 'buffer-disposition
+           (thread-buffer-disposition map)))
+
+(cl-defmethod map-elt :around ((map thread) key &optional _default testfn)
+  "Return MAP's value for KEY (a thread), or DEFAULT if absent."
+  (if (and (eq key 'buffer-disposition) (not testfn))
+      (thread-buffer-disposition map)
+    (cl-call-next-method)))
+
+(cl-defmethod map-put! :around ((map thread) key value &optional _testfn)
+  "Set MAP's KEY to VALUE (a thread), or defer for unsupported keys."
+  (if (eq key 'buffer-disposition)
+      (thread-set-buffer-disposition map value)
+    (cl-call-next-method)))
 
 ;;; Keymaps
 
@@ -364,6 +430,17 @@ Keys are character codes or cons `(FROM . TO)' ranges."
 (map-extras--define-map-type marker "marker" "Markers"
   ((position (marker-position map))
    (buffer (marker-buffer map))))
+
+(cl-defmethod map-do :around (function (map marker))
+  "Call FUNCTION on each key-value pair of the marker MAP."
+  (cl-call-next-method)
+  (funcall function 'last-position (marker-last-position map)))
+
+(cl-defmethod map-elt :around ((map marker) key &optional _default testfn)
+  "Return MAP's value for KEY (a marker), or DEFAULT if absent."
+  (if (and (eq key 'last-position) (not testfn))
+      (marker-last-position map)
+    (cl-call-next-method)))
 
 ;;; URL
 

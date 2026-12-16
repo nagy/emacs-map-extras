@@ -3,7 +3,7 @@
 ## Purpose
 
 `map-extras.el`: single-file Emacs Lisp package that extends `map.el` to treat
-Emacs Lisp objects as maps.  Emacs 27.1 or newer.
+Emacs Lisp objects as maps.  Emacs 31.1 or newer.
 
 ## Build and test
 
