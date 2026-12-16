@@ -56,11 +56,12 @@
               More configuration for the built-in map.el.  Adds the
               map.el generic functions `mapp', `map-do', `map-elt' and
               `map-put!' to buffers, overlays, windows, frames,
-              processes, threads, keymaps, markers, `url' objects and
-              `ts' timestamps, plus an EIEIO object helper.
+              processes, threads, keymaps, char-tables, markers, `url'
+              objects and `ts' timestamps, plus an EIEIO object helper.
 
-              All lookups default to `eq', because every exposed key is
-              a symbol or an integer.  Pass TESTFN explicitly for any
+              Lookups default to `eq' for symbol and integer keys;
+              char-table keys are characters or ranges and are
+              dispatched directly.  Pass TESTFN explicitly for any
               other key type.  The package also defines
               `map-extras-transformer', a map that translates keys
               before it reaches an underlying map.

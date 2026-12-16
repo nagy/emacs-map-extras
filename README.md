@@ -22,6 +22,7 @@ derived from them) to object types that map.el does not know about.
 |frame         |`name title visible width height selected`                              |read-only                                                 |
 |thread        |`name live`                                                             |read-only                                                 |
 |keymap        |bound events (single events only, shallow)                              |`define-key`                                              |
+|char-table    |character codes, `(FROM . TO)` ranges                                   |characters and ranges                                     |
 |marker        |`position buffer`                                                       |read-only                                                 |
 |`url`         |`type user password host portspec filename target attributes`           |all keys                                                  |
 |`ts`          |`year month day hour minute second`                                     |read-only                                                 |
@@ -36,19 +37,27 @@ you need them.
 
 ## Semantics
 
-- **Lookup keys are compared with `eq` by default.**  Every key this
-  package exposes is a symbol or a small integer, so `eq` is correct
-  and fast.  Pass an explicit `testfn` (typically `equal`) for exotic
-  keys such as string overlay properties; custom-testfn lookups scan
-  all keys.
+- **Lookup keys are compared with `eq` by default.**  Most keys this
+  package exposes are symbols or small integers, so `eq` is correct
+  and fast.  Char-table keys are character codes or `(FROM . TO)`
+  range conses and are resolved directly with `char-table-range`.
+  Pass an explicit `testfn` (typically `equal`) for exotic keys such as
+  string overlay properties; custom-testfn lookups scan all keys.
+- **Char-table iteration is range-preserving.**  `map-do` uses
+  `map-char-table` and yields a character code for single entries and a
+  `(FROM . TO)` range cons for runs of equal values, rather than
+  expanding every character.  `map-elt`, `map-put!`, `map-contains-key`
+  and `map-delete` accept both forms.
 - **Keymap operations are shallow.**  Iteration yields prefix keys
   bound to subkeymaps; `map-elt` looks up single events; `map-put!`
   defines single-event bindings.  Use `map-nested-elt` with a list of
   events (or `lookup-key`) for prefix paths.
-- **`map-copy` and `map-delete` are unsupported.**  These objects are
-  identities, not snapshots: copying a buffer makes no sense and
-  buffer attributes are not deletable.  Use `map-pairs` for an alist
-  snapshot of the current state.
+- **`map-copy` and `map-delete` are unsupported for object types.**
+  These objects are identities, not snapshots: copying a buffer makes
+  no sense and buffer attributes are not deletable.  Use `map-pairs`
+  for an alist snapshot of the current state.  Char-tables keep the
+  built-in array behavior: `map-copy` copies them and `map-delete`
+  clears characters or ranges.
 - Writing an unknown key signals `user-error` rather than silently
   doing nothing.
 

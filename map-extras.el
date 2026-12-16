@@ -30,10 +30,10 @@
 ;;  More configuration for built-in map.el.
 ;;
 ;;  Teaches the map.el protocol to buffers, overlays, windows,
-;;  processes, frames, threads, keymaps, markers, `url' objects,
-;;  `ts' timestamps and EIEIO objects.  Lookups default to `eq'
-;;  because every exposed key is a symbol or integer; pass TESTFN
-;;  explicitly for anything else.
+;;  processes, frames, threads, keymaps, char-tables, markers, `url'
+;;  objects, `ts' timestamps and EIEIO objects.  Lookups default to
+;;  `eq' for symbol and integer keys; char-table range keys are
+;;  dispatched directly.  Pass TESTFN explicitly for anything else.
 ;;
 ;;; Code:
 
@@ -46,8 +46,9 @@ Keys are compared with TESTFN, defaulting to `eq'.
 
 Unlike map.el, which picks the test function per map type (`equal'
 for alists, `eq' for plists), this package always defaults to `eq':
-all keys it exposes are symbols or small integers, for which `eq' is
-both correct and fast.  Pass an explicit TESTFN (typically
+most exposed keys are symbols or small integers, for which `eq' is
+both correct and fast.  Char-table range keys are looked up
+directly without comparison.  Pass an explicit TESTFN (typically
 `equal') for exotic keys such as string overlay properties."
   (let ((match (or testfn #'eq)))
     (catch 'map-extras--found
@@ -76,6 +77,7 @@ both correct and fast.  Pass an explicit TESTFN (typically
 ;;; |         | selected                         |                 |
 ;;; | thread  | name live                        | read-only       |
 ;;; | keymap  | single events (shallow)          | define-key      |
+;;; | char-table | characters, (FROM . TO) ranges| characters and ranges |
 ;;; | marker  | position buffer                  | read-only       |
 ;;; | url     | type user password host portspec | all keys        |
 ;;; |         | filename target attributes       |                 |
@@ -83,10 +85,10 @@ both correct and fast.  Pass an explicit TESTFN (typically
 ;;; | EIEIO   | public bound slots               | public slots    |
 ;;; | struct  | slots via macro                  | opt-in :writable|
 ;;;
-;;; `map-copy' and `map-delete' are intentionally unsupported: these
-;;; objects are identities (copying a buffer makes no sense) and their
-;;; attributes are not deletable.  Use `map-pairs' for an alist
-;;; snapshot of the current state.
+;;; `map-copy' and `map-delete' are intentionally unsupported for the
+;;; object types below: these objects are identities (copying a buffer
+;;; makes no sense) and their attributes are not deletable.  Use
+;;; `map-pairs' for an alist snapshot of the current state.
 ;;;
 ;;; Buffer
 
@@ -363,6 +365,96 @@ With TESTFN, scan the event keys with that test."
   (if (keymapp map)
       (define-key map (vector key) value)
     (cl-call-next-method)))
+
+;;; Char-table
+
+(defun map-extras--char-table-key-p (key)
+  "Return non-nil when KEY addresses characters in a char-table.
+KEY is a character code or a cons `(FROM . TO)' of character codes
+with FROM not greater than TO."
+  (or (characterp key)
+      (and (consp key)
+           (characterp (car key))
+           (characterp (cdr key))
+           (<= (car key) (cdr key)))))
+
+(cl-defmethod mapp ((_map char-table))
+  "Char-tables always count as maps."
+  t)
+
+(cl-defmethod map-do (function (map char-table))
+  "Call FUNCTION on each non-nil entry of the char-table MAP.
+KEY is a character code or a cons `(FROM . TO)'.  Range conses are
+copied before FUNCTION sees them because `map-char-table' reuses
+its range cons."
+  (map-char-table
+   (lambda (key value)
+     (funcall function
+              (if (consp key)
+                  (cons (car key) (cdr key))
+                key)
+              value))
+   map))
+
+(cl-defmethod map-elt ((map char-table) key &optional default testfn)
+  "Return MAP's value for KEY (a char-table), or DEFAULT if absent.
+KEY is a character code or a cons `(FROM . TO)'; a range returns the
+value at FROM like `char-table-range'.  Unknown keys fall back to
+the scan with TESTFN when TESTFN is non-nil."
+  (if (map-extras--char-table-key-p key)
+      (char-table-range map key)
+    (if testfn
+        (map-extras--elt key map default testfn)
+      default)))
+
+(cl-defmethod map-put! ((map char-table) key value &optional _testfn)
+  "Set MAP's KEY to VALUE (a char-table).
+KEY is a character code or a cons `(FROM . TO)'.  TESTFN is accepted
+for protocol compatibility but unused.  Unknown keys signal
+`user-error'."
+  (if (map-extras--char-table-key-p key)
+      (set-char-table-range map key value)
+    (user-error "Cannot write key %S to char-table" key)))
+
+(cl-defmethod map-contains-key ((_map char-table) key &optional _testfn)
+  "Return non-nil if MAP's KEY is valid.
+MAP is a char-table; keys are character codes and cons `(FROM . TO)'
+ranges; values are not checked."
+  (map-extras--char-table-key-p key))
+
+(cl-defmethod map-delete ((map char-table) key)
+  "Remove MAP's KEY by setting its entries to nil.
+MAP is a char-table; KEY is a character code or a cons `(FROM . TO)'.
+Other keys leave MAP unchanged."
+  (when (map-extras--char-table-key-p key)
+    (set-char-table-range map key nil))
+  map)
+
+(cl-defmethod map-length ((map char-table))
+  "Return the number of key-value entries in the char-table MAP.
+Entries are the characters and ranges yielded by `map-do'."
+  (let ((count 0))
+    (map-char-table (lambda (_key _value)
+                      (setq count (1+ count)))
+                    map)
+    count))
+
+(cl-defmethod map-apply (function (map char-table))
+  "Apply FUNCTION to each entry of the char-table MAP and return a list.
+Keys are character codes or cons `(FROM . TO)' ranges."
+  (let (result)
+    (map-do (lambda (key value)
+              (push (funcall function key value) result))
+            map)
+    (nreverse result)))
+
+(cl-defmethod map-values ((map char-table))
+  "Return the list of values of the char-table MAP."
+  (map-apply (lambda (_key value) value) map))
+
+(cl-defmethod map-values-apply (function (map char-table))
+  "Return the results of applying FUNCTION to each value of MAP."
+  (map-apply (lambda (_key value) (funcall function value)) map))
 
 ;;; Marker
 

@@ -202,6 +202,77 @@ lookup path."
   (should-error (map-put! (point-marker) 'position 1)
                 :type 'user-error))
 
+;;; Char-table maps
+
+(defun map-extras-tests--char-table ()
+  "Return a char-table with one range and one single entry."
+  (let ((table (make-char-table nil nil)))
+    (set-char-table-range table (cons ?A ?C) 7)
+    (set-char-table-range table ?D 8)
+    table))
+
+(ert-deftest map-extras-mapp-char-table ()
+  "`mapp' recognizes char-tables."
+  (should (mapp (map-extras-tests--char-table))))
+
+(ert-deftest map-extras-char-table-elt ()
+  "`map-elt' reads character and range keys from char-tables."
+  (let ((table (map-extras-tests--char-table)))
+    (should (= (map-elt table ?B) 7))
+    (should (= (map-elt table (cons ?A ?C)) 7))
+    (should (= (map-elt table ?D) 8))
+    (should-not (map-elt table ?Z :missing))
+    (should (eq (map-elt table 'bogus :missing) :missing))
+    (should (eq (map-elt table (cons ?C ?A) :missing) :missing))
+    (should (eq (map-elt table #x400000 :missing) :missing))))
+
+(ert-deftest map-extras-char-table-do-keys ()
+  "`map-do' visits range keys and copies reused range conses."
+  (let ((table (map-extras-tests--char-table))
+        pairs)
+    (map-do (lambda (key value) (push (cons key value) pairs)) table)
+    (should (equal (nreverse pairs)
+                   '(((65 . 67) . 7) (68 . 8))))))
+
+(ert-deftest map-extras-char-table-put ()
+  "`map-put!' writes characters and ranges."
+  (let ((table (make-char-table nil nil)))
+    (map-put! table ?A 1)
+    (map-put! table (cons ?B ?C) 2)
+    (should (= (map-elt table ?A) 1))
+    (should (= (map-elt table ?B) 2))
+    (should (= (map-elt table ?C) 2))
+    (should (= (map-elt table (cons ?B ?C)) 2))
+    (should-error (map-put! table 'bogus 3) :type 'user-error)
+    (should-error (map-put! table (cons ?C ?A) 3) :type 'user-error)))
+
+(ert-deftest map-extras-char-table-derived ()
+  "Derived map.el operations work over char-tables."
+  (let ((table (map-extras-tests--char-table)))
+    (should (= (map-length table) 2))
+    (should (map-contains-key table ?B))
+    (should (map-contains-key table (cons ?A ?C)))
+    (should-not (map-contains-key table 'bogus))
+    (should (equal (map-keys table) '((65 . 67) 68)))
+    (should (equal (map-values table) '(7 8)))
+    (should (equal (map-pairs table)
+                   '(((65 . 67) . 7) (68 . 8))))
+    (should (equal (map-filter (lambda (key _value) (integerp key)) table)
+                   '((68 . 8))))
+    (should (equal (map-apply (lambda (key value) (list key value)) table)
+                   '(((65 . 67) 7) (68 8))))
+    (should (equal (map-values-apply #'1+ table) '(8 9)))))
+
+(ert-deftest map-extras-char-table-delete ()
+  "`map-delete' clears characters and ranges."
+  (let ((table (map-extras-tests--char-table)))
+    (map-delete table ?D)
+    (map-delete table (cons ?A ?C))
+    (should-not (map-elt table ?B))
+    (should-not (map-elt table ?D))
+    (should (= (map-length table) 0))
+    (should (map-empty-p table))))
+
 ;;; Thread maps
 
 (ert-deftest map-extras-mapp-thread ()
