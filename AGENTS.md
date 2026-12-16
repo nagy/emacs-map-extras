@@ -3,33 +3,22 @@
 ## Purpose
 
 `map-extras.el`: single-file Emacs Lisp package that extends `map.el` to treat
-Emacs Lisp objects as maps: buffers, windows, processes, markers, URLs
-(`url-parse`), timestamps (`ts`), plus EIEIO and struct helpers
-(`map-extras-define-for-struct`, `map-extras-transformer`). Emacs 27.1 or newer.
+Emacs Lisp objects as maps.  Emacs 27.1 or newer.
 
 ## Build and test
 
-- `nix flake check` — the gate. `flake.nix` takes the house Emacs build from
-  the `common` flake input: the package build byte-compiles with warnings as
-  errors, byte-compiles and runs `test/*-test.el` under ERT, and `checks.lint`
-  gates package-lint and checkdoc over `*.el test/*.el`. Test files follow the
-  same header, docstring and prefix rules as the package.
+- `nix flake check` — the gate.
 - `nix develop` — Emacs with `ts` on the load path, plus the formatter.
-- `nix fmt` — the house treefmt settings; only nixfmt matches a file here,
-  because Elisp has no formatter in this stack and checkdoc plus package-lint
-  guard its style.
+- `nix fmt` — formatter.
 
 ## Rules
 
 - Optional dependencies (`ts`, and the rest) load with `(when (require 'lib nil t)
-  ...)` around the methods, plus `declare-function` for each accessor. Do not use
-  `with-eval-after-load`: package-lint rejects it in packages, and that warning
-  fails `checks.lint`.
+  ...)` around the methods, plus `declare-function` for each accessor.
 - Name each `ert-deftest` with the package prefix,
   `map-extras-<unit>-<behavior>`.
-- The ERT phase, supplied by the `common` flake module, loads `test/*-test.el`
-  through a `failglob` glob, so a new test file needs no flake edit. Do not
-  hardcode test file names there.
+- New test files are picked up automatically; do not hardcode test file names
+  in `flake.nix`.
 
 ## Conventions
 
@@ -39,7 +28,6 @@ Emacs Lisp objects as maps: buffers, windows, processes, markers, URLs
 ## Testing
 
 - ERT tests live in `test/`, one `<unit>-test.el` per source file.
-- Shared fixtures go in `map-extras-test-helper.el`.
 
 ## Workflow
 
