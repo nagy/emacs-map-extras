@@ -606,6 +606,12 @@ It mirrors what `map-do' exposes."
     (should-error (map-put! obj '--internal 5) :type 'user-error)
     (should-error (map-put! obj 'no-such-slot 5) :type 'user-error)))
 
+(ert-deftest map-extras-eieio-non-symbol-key ()
+  "`map-elt' and `map-put!' handle non-symbol keys without type errors."
+  (let ((obj (map-extras-tests-person)))
+    (should (eq (map-elt obj "name" :sentinel) :sentinel))
+    (should-error (map-put! obj "name" "x") :type 'user-error)))
+
 (defclass map-extras-tests-shaped ()
   ((x :initform 1)))
 (cl-defmethod map-do (function (_obj map-extras-tests-shaped))

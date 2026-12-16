@@ -61,272 +61,175 @@ directly without comparison.  Pass an explicit TESTFN (typically
               map)
       default)))
 
-;;;
-;;; Writability and supported operations, per type:
-;;;
-;;; | type    | map-elt keys                     | map-put!        |
-;;; |---------+----------------------------------+-----------------|
-;;; | buffer  | name file-name point size window | name directory  |
-;;; |         | process narrowed directory       |                 |
-;;; |         | major-mode                       |                 |
-;;; | overlay | start end buffer properties      | structural keys;|
-;;; |         |                                  | others = overlay-put |
-;;; | window  | buffer left right point          | read-only       |
-;;; |         | parameters start                 |                 |
-;;; | process | name id plist status buffer      | filter sentinel |
-;;; |         | filter sentinel contact command  |                 |
-;;; |         | mark                             |                 |
-;;; | frame   | name title visible width height  | read-only       |
-;;; |         | selected                         |                 |
-;;; | thread  | name live                        | read-only       |
-;;; | keymap  | single events (shallow)          | define-key      |
-;;; | char-table | characters, (FROM . TO) ranges| characters and ranges |
-;;; | marker  | position buffer                  | read-only       |
-;;; | url     | type user password host portspec | all keys        |
-;;; |         | filename target attributes       |                 |
-;;; | ts      | year month day hour minute second| read-only       |
-;;; | EIEIO   | public bound slots               | public slots    |
-;;; | struct  | slots via macro                  | opt-in :writable|
-;;;
-;;; `map-copy' and `map-delete' are intentionally unsupported for the
-;;; object types below: these objects are identities (copying a buffer
-;;; makes no sense) and their attributes are not deletable.  Use
-;;; `map-pairs' for an alist snapshot of the current state.
-;;;
+;;; Supported operations
+
+;; Writability and supported operations, per type:
+;;
+;; | type    | map-elt keys                     | map-put!        |
+;; |---------+----------------------------------+-----------------|
+;; | buffer  | name file-name point size window | name directory  |
+;; |         | process narrowed directory       |                 |
+;; |         | major-mode                       |                 |
+;; | overlay | start end buffer properties      | structural keys;|
+;; |         |                                  | others = overlay-put |
+;; | window  | buffer left right point          | read-only       |
+;; |         | parameters start                 |                 |
+;; | process | name id plist status buffer      | filter sentinel |
+;; |         | filter sentinel contact command  |                 |
+;; |         | mark                             |                 |
+;; | frame   | name title visible width height  | read-only       |
+;; |         | selected                         |                 |
+;; | thread  | name live                        | read-only       |
+;; | keymap  | single events (shallow)          | define-key      |
+;; | char-table | characters, (FROM . TO) ranges| characters and ranges |
+;; | marker  | position buffer                  | read-only       |
+;; | url     | type user password host portspec | all keys        |
+;; |         | filename target attributes       |                 |
+;; | ts      | year month day hour minute second| read-only       |
+;; | EIEIO   | public bound slots               | public slots    |
+;; | struct  | slots via macro                  | opt-in :writable|
+;;
+;; `map-copy' and `map-delete' are intentionally unsupported for the
+;; object types below: these objects are identities (copying a buffer
+;; makes no sense) and their attributes are not deletable.  Use
+;; `map-pairs' for an alist snapshot of the current state.
+
+;;; Type definitions
+
+(defmacro map-extras--define-map-type (type name plural keys &optional put note)
+  "Define `map.el' methods for TYPE, with NAME and PLURAL for docs.
+KEYS is a list of (KEY ACCESSOR) pairs where ACCESSOR is an
+expression reading the value from `map'.  PUT is an optional list
+of (KEY FORM) pairs for `map-put!'; FORM may use `map', `key' and
+`value', and a KEY of `_' is the fallback clause.  Without PUT the
+type is read-only and every write signals `user-error'.
+NOTE, when non-nil, is appended to the `map-do' docstring."
+  (declare (indent 3))
+  `(progn
+     (cl-defmethod mapp ((_map ,type))
+       ,(format "%s always count as maps." plural))
+     (cl-defmethod map-do (function (map ,type))
+       ,(concat (format "Call FUNCTION on each key-value pair of the %s MAP."
+                        name)
+                (if note (concat "\n" note) ""))
+       ,@(mapcar (lambda (entry)
+                   `(funcall function ',(car entry) ,(cadr entry)))
+                 keys))
+     (cl-defmethod map-elt ((map ,type) key &optional default testfn)
+       ,(concat "Return MAP's value for KEY (a "
+                name
+                "), or DEFAULT if absent."
+                "\nWith TESTFN, scan the keys with that test.")
+       (if testfn
+           (map-extras--elt key map default testfn)
+         (pcase key
+           ,@(mapcar (lambda (entry)
+                       `(',(car entry) ,(cadr entry)))
+                     keys)
+           (_ (map-extras--elt key map default)))))
+     ,@(if put
+           `((cl-defmethod map-put! ((map ,type) key value &optional _testfn)
+               ,(format "Set MAP's KEY to VALUE (a %s)." name)
+               (pcase key
+                 ,@(mapcar (lambda (clause)
+                             (if (eq (car clause) '_)
+                                 (list '_ (cadr clause))
+                               `(',(car clause) ,(cadr clause))))
+                           put)
+                 ,@(unless (assq '_ put)
+                     `((_ (user-error "Cannot write key %S to %s"
+                                      key ',type)))))))
+         `((cl-defmethod map-put! ((_map ,type) key _value &optional _testfn)
+             ,(concat (format "Set MAP's KEY to VALUE (a %s)." name)
+                      (format "\n%s are read-only maps; every key signals"
+                              plural)
+                      " `user-error'.")
+             (user-error "Cannot write key %S to %s" key ',type))))))
+
 ;;; Buffer
 
-(cl-defmethod mapp ((_map buffer))
-  "Buffers always count as maps."
-  t)
-
-(cl-defmethod map-do (function (map buffer))
-  "Call FUNCTION on each cheap key-value pair of the buffer MAP.
-Only cheap keys here: `map-elt' and `map-keys' iterate this, so
+(map-extras--define-map-type buffer "buffer" "Buffers"
+  ((name (buffer-name map))
+   (file-name (buffer-file-name map))
+   (point (with-current-buffer map (point)))
+   (size (buffer-size map))
+   (window (get-buffer-window map t))
+   (process (get-buffer-process map))
+   (narrowed (with-current-buffer map (buffer-narrowed-p)))
+   (directory (buffer-local-value 'default-directory map))
+   (major-mode (buffer-local-value 'major-mode map)))
+  ((name (with-current-buffer map (rename-buffer value)))
+   (directory (with-current-buffer map (cd value)))
+   ;; Unknown keys would otherwise be silently dropped.
+   (_ (user-error "Cannot write key %S to %s" key 'buffer)))
+  "Only cheap keys here: `map-elt' and `map-keys' iterate this, so
 expensive attributes (e.g. `buffer-hash') must not be computed on
-every query.  Call `buffer-hash' directly when needed."
-  (funcall function 'name (buffer-name map))
-  (funcall function 'file-name (buffer-file-name map))
-  (funcall function 'point (with-current-buffer map (point)))
-  (funcall function 'size (buffer-size map))
-  (funcall function 'window (get-buffer-window map t))
-  (funcall function 'process (get-buffer-process map))
-  (funcall function 'narrowed (with-current-buffer map (buffer-narrowed-p)))
-  (funcall function 'directory (buffer-local-value 'default-directory map))
-  (funcall function 'major-mode (buffer-local-value 'major-mode map)))
-
-
-(cl-defmethod map-elt ((map buffer) key &optional default testfn)
-  "Return MAP's value for KEY (a buffer), or DEFAULT if absent.
-Direct dispatch for the default `eq' lookup; a custom TESTFN
-falls back to the generic scan in `map-extras--elt', which sees
-every key.  This avoids computing all accessors for one lookup."
-  (if testfn
-      (map-extras--elt key map default testfn)
-    (pcase key
-      ('name (buffer-name map))
-      ('file-name (buffer-file-name map))
-      ('point (with-current-buffer map (point)))
-      ('size (buffer-size map))
-      ('window (get-buffer-window map t))
-      ('process (get-buffer-process map))
-      ('narrowed (with-current-buffer map (buffer-narrowed-p)))
-      ('directory (buffer-local-value 'default-directory map))
-      ('major-mode (buffer-local-value 'major-mode map))
-      (_ (map-extras--elt key map default)))))
-
-(cl-defmethod map-put! ((map buffer) key value &optional _testfn)
-  "Set MAP's KEY to VALUE (a buffer): rename it or change its directory.
-Keys are matched by `pcase'; TESTFN is accepted for protocol
-compatibility but unused, as in the `url' methods.  Unknown keys
-signal `user-error'."
-  (pcase key
-    ('name (with-current-buffer map (rename-buffer value)))
-    ('directory (with-current-buffer map (cd value)))
-    ;; Unknown keys would otherwise be silently dropped.
-    (_ (user-error "Cannot write key %S to buffer %S" key (buffer-name map)))))
+every query.  Call `buffer-hash' directly when needed.")
 
 ;;; Overlay
 
-(cl-defmethod mapp ((_map overlay))
-  "Overlays always count as maps."
-  t)
-
-(cl-defmethod map-do (function (map overlay))
-  "Call FUNCTION on each structural key-value pair of the overlay MAP."
-  (funcall function 'start (overlay-start map))
-  (funcall function 'end (overlay-end map))
-  (funcall function 'buffer (overlay-buffer map))
-  (funcall function 'properties (overlay-properties map)))
-
-(cl-defmethod map-elt ((map overlay) key &optional default testfn)
-  "Return MAP's value for KEY (an overlay), or DEFAULT if absent.
-With TESTFN, scan the structural keys with that test."
-  (if testfn
-      (map-extras--elt key map default testfn)
-    (pcase key
-      ('start (overlay-start map))
-      ('end (overlay-end map))
-      ('buffer (overlay-buffer map))
-      ('properties (overlay-properties map))
-      (_ (map-extras--elt key map default)))))
-
-(cl-defmethod map-put! ((map overlay) key value &optional _testfn)
-  "Set MAP's KEY to VALUE (an overlay).
-Structural keys move or retarget the overlay; any other key is
-stored as an overlay property."
-  (pcase key
-    ('start (move-overlay map value (overlay-end map)))
-    ('end (move-overlay map (overlay-start map) value))
-    ('buffer (move-overlay map (overlay-start map) (overlay-end map) value))
-    ;; Anything else is an overlay property, stored on the overlay itself.
-    (_ (overlay-put map key value))))
+(map-extras--define-map-type overlay "overlay" "Overlays"
+  ((start (overlay-start map))
+   (end (overlay-end map))
+   (buffer (overlay-buffer map))
+   (properties (overlay-properties map)))
+  ((start (move-overlay map value (overlay-end map)))
+   (end (move-overlay map (overlay-start map) value))
+   (buffer (move-overlay map (overlay-start map) (overlay-end map) value))
+   ;; Anything else is an overlay property, stored on the overlay itself.
+   (_ (overlay-put map key value))))
 
 ;;; Window
 
-(cl-defmethod mapp ((_map window))
-  "Windows always count as maps."
-  t)
-
-(cl-defmethod map-do (function (map window))
-  "Call FUNCTION on each cheap key-value pair of the window MAP.
-`window-end' may force redisplay, so it is deliberately excluded
-from the iteration; call `window-end' directly when needed."
-  (funcall function 'buffer (window-buffer map))
-  (funcall function 'left (window-left map))
-  (funcall function 'right (window-right map))
-  (funcall function 'point (window-point map))
-  (funcall function 'parameters (window-parameters map))
-  (funcall function 'start (window-start map)))
-
-(cl-defmethod map-elt ((map window) key &optional default testfn)
-  "Return MAP's value for KEY (a window), or DEFAULT if absent.
-With TESTFN, scan the cheap keys with that test."
-  (if testfn
-      (map-extras--elt key map default testfn)
-    (pcase key
-      ('buffer (window-buffer map))
-      ('left (window-left map))
-      ('right (window-right map))
-      ('point (window-point map))
-      ('parameters (window-parameters map))
-      ('start (window-start map))
-      (_ (map-extras--elt key map default)))))
-
-(cl-defmethod map-put! ((_map window) key _value &optional _testfn)
-  "Set MAP's KEY to VALUE (a window).
-Windows are read-only maps; every key signals `user-error'."
-  (user-error "Cannot write key %S to window; windows are read-only" key))
+(map-extras--define-map-type window "window" "Windows"
+  ((buffer (window-buffer map))
+   (left (window-left map))
+   (right (window-right map))
+   (point (window-point map))
+   (parameters (window-parameters map))
+   (start (window-start map)))
+  nil
+  "`window-end' may force redisplay, so it is deliberately excluded
+from the iteration; call `window-end' directly when needed.")
 
 ;;; Process
 
-(cl-defmethod mapp ((_map process))
-  "Processes always count as maps."
-  t)
-
-(cl-defmethod map-do (function (map process))
-  "Call FUNCTION on each key-value pair of the process MAP.
-`process-attributes' is a system call, deliberately excluded from
-the iteration; call it directly when needed."
-  (funcall function 'name (process-name map))
-  (funcall function 'id (process-id map))
-  (funcall function 'plist (process-plist map))
-  (funcall function 'status (process-status map))
-  (funcall function 'buffer (process-buffer map))
-  (funcall function 'filter (process-filter map))
-  (funcall function 'sentinel (process-sentinel map))
-  (funcall function 'contact (process-contact map))
-  (funcall function 'command (process-command map))
-  (funcall function 'mark (process-mark map)))
-
-(cl-defmethod map-elt ((map process) key &optional default testfn)
-  "Return MAP's value for KEY (a process), or DEFAULT if absent.
-With TESTFN, scan all keys with that test."
-  (if testfn
-      (map-extras--elt key map default testfn)
-    (pcase key
-      ('name (process-name map))
-      ('id (process-id map))
-      ('plist (process-plist map))
-      ('status (process-status map))
-      ('buffer (process-buffer map))
-      ('filter (process-filter map))
-      ('sentinel (process-sentinel map))
-      ('contact (process-contact map))
-      ('command (process-command map))
-      ('mark (process-mark map))
-      (_ (map-extras--elt key map default)))))
-
-(cl-defmethod map-put! ((map process) key value &optional _testfn)
-  "Set MAP's KEY to VALUE (a process).
-Only `filter' and `sentinel' are writable; unknown keys signal
-`user-error'."
-  (pcase key
-    ('filter (set-process-filter map value))
-    ('sentinel (set-process-sentinel map value))
-    (_ (user-error "Cannot write key %S to process %S" key (process-name map)))))
+(map-extras--define-map-type process "process" "Processes"
+  ((name (process-name map))
+   (id (process-id map))
+   (plist (process-plist map))
+   (status (process-status map))
+   (buffer (process-buffer map))
+   (filter (process-filter map))
+   (sentinel (process-sentinel map))
+   (contact (process-contact map))
+   (command (process-command map))
+   (mark (process-mark map)))
+  ((filter (set-process-filter map value))
+   (sentinel (set-process-sentinel map value))
+   (_ (user-error "Cannot write key %S to %s" key 'process)))
+  "`process-attributes' is a system call, deliberately excluded from
+the iteration; call it directly when needed.")
 
 ;;; Frame
 
-(cl-defmethod mapp ((_map frame))
-  "Frames always count as maps."
-  t)
-
-(cl-defmethod map-do (function (map frame))
-  "Call FUNCTION on each cheap key-value pair of the frame MAP.
-Cheap keys only: skip `frame-parameters', `frame-position',
+(map-extras--define-map-type frame "frame" "Frames"
+  ((name (frame-parameter map 'name))
+   (title (frame-parameter map 'title))
+   (visible (frame-visible-p map))
+   (width (frame-width map))
+   (height (frame-height map))
+   (selected (eq map (selected-frame))))
+  nil
+  "Cheap keys only: skip `frame-parameters', `frame-position',
 `frame-monitor-attributes' and the *pixel-* geometries, which can
-force a round-trip with the window system."
-  (funcall function 'name (frame-parameter map 'name))
-  (funcall function 'title (frame-parameter map 'title))
-  (funcall function 'visible (frame-visible-p map))
-  (funcall function 'width (frame-width map))
-  (funcall function 'height (frame-height map))
-  (funcall function 'selected (eq map (selected-frame))))
-
-(cl-defmethod map-elt ((map frame) key &optional default testfn)
-  "Return MAP's value for KEY (a frame), or DEFAULT if absent.
-With TESTFN, scan the cheap keys with that test."
-  (if testfn
-      (map-extras--elt key map default testfn)
-    (pcase key
-      ('name (frame-parameter map 'name))
-      ('title (frame-parameter map 'title))
-      ('visible (frame-visible-p map))
-      ('width (frame-width map))
-      ('height (frame-height map))
-      ('selected (eq map (selected-frame)))
-      (_ (map-extras--elt key map default)))))
-
-(cl-defmethod map-put! ((_map frame) key _value &optional _testfn)
-  "Set MAP's KEY to VALUE (a frame).
-Frames are read-only maps; every key signals `user-error'."
-  (user-error "Cannot write key %S to frame; frames are read-only" key))
+force a round-trip with the window system.")
 
 ;;; Thread
 
-(cl-defmethod mapp ((_map thread))
-  "Threads always count as maps."
-  t)
-
-(cl-defmethod map-do (function (map thread))
-  "Call FUNCTION on each key-value pair of the thread MAP."
-  (funcall function 'name (thread-name map))
-  (funcall function 'live (thread-live-p map)))
-
-(cl-defmethod map-elt ((map thread) key &optional default testfn)
-  "Return MAP's value for KEY (a thread), or DEFAULT if absent.
-With TESTFN, scan all keys with that test."
-  (if testfn
-      (map-extras--elt key map default testfn)
-    (pcase key
-      ('name (thread-name map))
-      ('live (thread-live-p map))
-      (_ (map-extras--elt key map default)))))
-
-(cl-defmethod map-put! ((_map thread) key _value &optional _testfn)
-  "Set MAP's KEY to VALUE (a thread).
-Threads are read-only maps; every key signals `user-error'."
-  (user-error "Cannot write key %S to thread; threads are read-only" key))
+(map-extras--define-map-type thread "thread" "Threads"
+  ((name (thread-name map))
+   (live (thread-live-p map))))
 
 ;;; Keymaps
 
@@ -414,7 +317,7 @@ for protocol compatibility but unused.  Unknown keys signal
 `user-error'."
   (if (map-extras--char-table-key-p key)
       (set-char-table-range map key value)
-    (user-error "Cannot write key %S to char-table" key)))
+    (user-error "Cannot write key %S to %s" key 'char-table)))
 
 (cl-defmethod map-contains-key ((_map char-table) key &optional _testfn)
   "Return non-nil if MAP's KEY is valid.
@@ -458,30 +361,9 @@ Keys are character codes or cons `(FROM . TO)' ranges."
 
 ;;; Marker
 
-(cl-defmethod mapp ((_marker marker))
-  "Markers always count as maps."
-  t)
-
-(cl-defmethod map-do (function (marker marker))
-  "Call FUNCTION on each key-value pair of MARKER."
-  (funcall function 'position (marker-position marker))
-  (funcall function 'buffer (marker-buffer marker)))
-
-
-(cl-defmethod map-elt ((marker marker) key &optional default testfn)
-  "Return MARKER's value for KEY, or DEFAULT if absent.
-With TESTFN, scan the position and buffer keys with that test."
-  (if testfn
-      (map-extras--elt key marker default testfn)
-    (pcase key
-      ('position (marker-position marker))
-      ('buffer (marker-buffer marker))
-      (_ (map-extras--elt key marker default)))))
-
-(cl-defmethod map-put! ((_marker marker) key _value &optional _testfn)
-  "Set MARKER's KEY to VALUE.
-Markers are read-only maps; every key signals `user-error'."
-  (user-error "Cannot write key %S to marker; markers are read-only" key))
+(map-extras--define-map-type marker "marker" "Markers"
+  ((position (marker-position map))
+   (buffer (marker-buffer map))))
 
 ;;; URL
 
@@ -500,53 +382,24 @@ Markers are read-only maps; every key signals `user-error'."
   (declare-function url-target "url-parse")
   (declare-function url-attributes "url-parse")
 
-  (cl-defmethod mapp ((_map url))
-    "Url objects always count as maps."
-    t)
-
-  (cl-defmethod map-do (function (map url))
-    "Call FUNCTION on each key-value pair of the url object MAP."
-    (funcall function 'type (url-type map))
-    (funcall function 'user (url-user map))
-    (funcall function 'password (url-password map))
-    (funcall function 'host (url-host map))
-    (funcall function 'portspec (url-portspec map))
-    (funcall function 'filename (url-filename map))
-    (funcall function 'target (url-target map))
-    (funcall function 'attributes (url-attributes map)))
-
-  (cl-defmethod map-elt ((map url) key &optional default testfn)
-    "Return MAP's value for KEY (a url object), or DEFAULT if absent.
-With TESTFN, scan the url fields with that test."
-    (if testfn
-        (map-extras--elt key map default testfn)
-      (pcase key
-        ('type (url-type map))
-        ('user (url-user map))
-        ('password (url-password map))
-        ('host (url-host map))
-        ('portspec (url-portspec map))
-        ('filename (url-filename map))
-        ('target (url-target map))
-        ('attributes (url-attributes map))
-        (_ (map-extras--elt key map default)))))
-
-  (cl-defmethod map-put! ((map url) key value &optional _testfn)
-    "Set MAP's KEY to VALUE (a url object) via the corresponding
-accessor.  Keys are matched by `pcase' on symbols; TESTFN is accepted for
-protocol compatibility but the write is a direct accessor `setf'.
-Unknown keys signal `user-error'."
-    (pcase key
-      ('type (setf (url-type map) value))
-      ('user (setf (url-user map) value))
-      ('password (setf (url-password map) value))
-      ('host (setf (url-host map) value))
-      ('portspec (setf (url-portspec map) value))
-      ('filename (setf (url-filename map) value))
-      ('target (setf (url-target map) value))
-      ('attributes (setf (url-attributes map) value))
-      (_ (user-error "Cannot write key %S to url %S" key (url-host map))))))
-
+  (map-extras--define-map-type url "url object" "Url objects"
+    ((type (url-type map))
+     (user (url-user map))
+     (password (url-password map))
+     (host (url-host map))
+     (portspec (url-portspec map))
+     (filename (url-filename map))
+     (target (url-target map))
+     (attributes (url-attributes map)))
+    ((type (setf (url-type map) value))
+     (user (setf (url-user map) value))
+     (password (setf (url-password map) value))
+     (host (setf (url-host map) value))
+     (portspec (setf (url-portspec map) value))
+     (filename (setf (url-filename map) value))
+     (target (setf (url-target map) value))
+     (attributes (setf (url-attributes map) value))
+     (_ (user-error "Cannot write key %S to %s" key 'url)))))
 
 ;;; Ts
 ;; `ts' is optional: NOERROR makes the `require' nil when the library is
@@ -558,35 +411,13 @@ Unknown keys signal `user-error'."
   (declare-function ts-day "ts")
   (declare-function ts-month "ts")
   (declare-function ts-year "ts")
-  (cl-defmethod mapp ((_map ts))
-    "Timestamps always count as maps."
-    t)
-  (cl-defmethod map-do (function (map ts))
-    "Call FUNCTION on each key-value pair of the timestamp MAP."
-    (funcall function 'year (ts-year map))
-    (funcall function 'month (ts-month map))
-    (funcall function 'day (ts-day map))
-    (funcall function 'hour (ts-hour map))
-    (funcall function 'minute (ts-minute map))
-    (funcall function 'second (ts-second map)))
-
-  (cl-defmethod map-elt ((map ts) key &optional default testfn)
-    "Return MAP's value for KEY (a timestamp), or DEFAULT if absent."
-    (if testfn
-        (map-extras--elt key map default testfn)
-      (pcase key
-        ('year (ts-year map))
-        ('month (ts-month map))
-        ('day (ts-day map))
-        ('hour (ts-hour map))
-        ('minute (ts-minute map))
-        ('second (ts-second map))
-        (_ (map-extras--elt key map default)))))
-
-  (cl-defmethod map-put! ((_map ts) key _value &optional _testfn)
-    "Set MAP's KEY to VALUE (a timestamp).
-Timestamps are read-only maps; every key signals `user-error'."
-    (user-error "Cannot write key %S to timestamp; timestamps are read-only" key)))
+  (map-extras--define-map-type ts "timestamp" "Timestamps"
+    ((year (ts-year map))
+     (month (ts-month map))
+     (day (ts-day map))
+     (hour (ts-hour map))
+     (minute (ts-minute map))
+     (second (ts-second map)))))
 
 ;;; Macros
 
@@ -602,7 +433,8 @@ struct stays read-only."
        t)
      (cl-defmethod map-do (function (map ,struct))
        ,@(mapcar (lambda (slot)
-                   `(funcall function ',slot (,(intern (format "%s-%s" struct slot)) map)))
+                   (let ((accessor (intern (format "%s-%s" struct slot))))
+                     `(funcall function ',slot (,accessor map))))
                  keys))
      (cl-defmethod map-elt ((map ,struct) key &optional default testfn)
        "Return MAP's value for KEY (a struct defined via
@@ -613,16 +445,17 @@ scan with that test."
            (map-extras--elt key map default testfn)
          (pcase key
            ,@(mapcar (lambda (slot)
-                       (list (list 'quote slot)
-                             (list (intern (format "%s-%s" struct slot)) 'map)))
+                       (let ((accessor (intern (format "%s-%s" struct slot))))
+                         `(',slot (,accessor map))))
                      keys)
            (_ (map-extras--elt key map default)))))
      ,@(when writable
          `((cl-defmethod map-put! ((map ,struct) key value &optional _testfn)
              (pcase key
                ,@(mapcar (lambda (slot)
-                           `(',slot (setf (,(intern (format "%s-%s" struct slot)) map)
-                                          value)))
+                           (let ((accessor
+                                  (intern (format "%s-%s" struct slot))))
+                             `(',slot (setf (,accessor map) value))))
                          keys)
                (_ (user-error "Cannot write key %S to %s" key ',struct))))))))
 
@@ -638,28 +471,31 @@ An inner map given as a symbol is dereferenced via `symbol-value'."
 (cl-defmethod mapp ((_map map-extras-transformer))
   "Transformers always count as maps."
   t)
-(cl-defmethod map-elt ((map map-extras-transformer) key &optional default testfn)
+(cl-defmethod map-elt ((map map-extras-transformer)
+                       key &optional default testfn)
   "Return MAP's value for the translated KEY, or DEFAULT if absent.
 MAP is a map-extras-transformer; its inner map is looked up with
 KEY translated by `key-from'.  TESTFN passes through to the inner
 lookup."
-  (map-elt (map-extras--transformer-map map)
-           (funcall (map-extras-transformer-key-from map) map key)
-           default testfn))
+  (let ((inner (map-extras--transformer-map map))
+        (from (map-extras-transformer-key-from map)))
+    (map-elt inner (funcall from map key) default testfn)))
 (cl-defmethod map-keys ((map map-extras-transformer))
   "Return the translated keys of the inner map of the transformer MAP."
-  (mapcar (lambda (key)
-            (funcall (map-extras-transformer-key-to map) map key))
-          (map-keys (map-extras--transformer-map map))))
+  (let ((inner (map-extras--transformer-map map))
+        (to (map-extras-transformer-key-to map)))
+    (mapcar (lambda (key)
+              (funcall to map key))
+            (map-keys inner))))
 
 (cl-defmethod map-do (function (map map-extras-transformer))
   "Call FUNCTION on each translated key-value pair of MAP.
 MAP is a map-extras-transformer."
-  (map-do (lambda (key value)
-            (funcall function
-                     (funcall (map-extras-transformer-key-to map) map key)
-                     value))
-          (map-extras--transformer-map map)))
+  (let ((inner (map-extras--transformer-map map))
+        (to (map-extras-transformer-key-to map)))
+    (map-do (lambda (key value)
+              (funcall function (funcall to map key) value))
+            inner)))
 
 (defun map-extras-make-transformer-via-extension (map extension)
   "Return a transformer over MAP that appends EXTENSION to keys.
@@ -675,7 +511,6 @@ runtime."
                  key))
    :key-to (lambda (_map key)
              (concat key extension))))
-
 
 ;;; Generic EIEIO objects
 
@@ -701,24 +536,28 @@ Slots named --* are internal and hidden regardless of bound state."
         (when (slot-boundp map name)
           (funcall function name (eieio-oref map name)))))))
 
-(cl-defmethod map-elt ((map eieio-default-superclass) key &optional default testfn)
+(cl-defmethod map-elt ((map eieio-default-superclass)
+                       key &optional default testfn)
   "Return MAP's slot value for KEY, or DEFAULT if absent.
 Fast path: a bound, public slot is read directly.  With TESTFN,
 internal `--*' slots and unknown names fall to the scan, which
 skips them exactly like `map-do' does."
   (if (and (not testfn)
+           (symbolp key)
            (slot-exists-p map key)
            (not (string-prefix-p "--" (symbol-name key)))
            (slot-boundp map key))
       (eieio-oref map key)
     (map-extras--elt key map default testfn)))
 
-(cl-defmethod map-put! ((map eieio-default-superclass) key value &optional _testfn)
+(cl-defmethod map-put! ((map eieio-default-superclass)
+                        key value &optional _testfn)
   "Set MAP's KEY to VALUE (an EIEIO object).
 Mirror the read path: `map-do' never exposes `--*' slots or
 unknown slot names, so writing them through `map-put!' is an
 error too."
-  (if (and (slot-exists-p map key)
+  (if (and (symbolp key)
+           (slot-exists-p map key)
            (not (string-prefix-p "--" (symbol-name key))))
       (setf (eieio-oref map key) value)
     (user-error "Cannot write key %S to %s" key (eieio-object-class map))))
