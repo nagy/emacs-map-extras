@@ -58,7 +58,11 @@
 
             # `ts' methods byte-compile and the suite drives them, but the
             # installed package must not depend on it: the layer is optional.
-            buildRequires = [ pkgs.emacsPackages.ts ];
+            # The JSON grammar lets the tree-sitter tests parse a real node.
+            buildRequires = [
+              pkgs.emacsPackages.ts
+              (pkgs.emacsPackages.treesit-grammars.with-grammars (g: [ g.tree-sitter-json ]))
+            ];
 
             # ERT loads a test file, it does not compile it, so a warning-only
             # defect in the suite would only fire on the line that runs.

@@ -31,7 +31,7 @@
 ;;
 ;;  Teaches the map.el protocol to buffers, overlays, windows,
 ;;  processes, frames, threads, keymaps, char-tables, markers, `url'
-;;  objects, `ts' timestamps and EIEIO objects, plus
+;;  objects, `ts' timestamps, tree-sitter nodes and EIEIO objects, plus
 ;;  `map-extras-define-for-struct' and `map-extras-transformer'.
 ;;  Lookups default to `eq' for symbol and integer keys; char-table
 ;;  range keys are dispatched directly, and key-translating maps
@@ -87,6 +87,10 @@ directly without comparison.  Pass an explicit TESTFN (typically
 ;; | url     | type user password host portspec | all keys            |
 ;; |         | filename target attributes       |                     |
 ;; | ts      | year month day hour minute second| read-only           |
+;; | treesit-node | type start end parent parser | read-only          |
+;; |         | language named missing extra      |                     |
+;; |         | has-error outdated live field-name|                     |
+;; |         | index child-count                 |                     |
 ;; | EIEIO   | public bound slots               | public slots        |
 ;; | struct  | slots via macro                  | opt-in :writable    |
 ;;
@@ -495,6 +499,57 @@ Keys are character codes or cons `(FROM . TO)' ranges."
      (hour (ts-hour map))
      (minute (ts-minute map))
      (second (ts-second map)))))
+
+;;; Tree-sitter nodes
+
+;; `treesit-node' is an opaque C type, so `cl-generic' has no class for it.
+;; This generalizer makes it usable as a `cl-defmethod' specializer.
+(cl-generic-define-generalizer map-extras--treesit-node-generalizer
+  10
+  (lambda (name &rest _) `(type-of ,name))
+  (lambda (tag &rest _)
+    (and (eq tag 'treesit-node) '(treesit-node))))
+
+(cl-defmethod cl-generic-generalizers :extra "map-extras-treesit-node"
+  ((_specializer (eql treesit-node)))
+  "Support `treesit-node' as a `cl-defmethod' specializer."
+  (list map-extras--treesit-node-generalizer))
+
+;; `treesit' is built-in when Emacs has tree-sitter support; NOERROR keeps
+;; the package loadable otherwise.
+(when (require 'treesit nil t)
+  (declare-function treesit-node-type "treesit")
+  (declare-function treesit-node-start "treesit")
+  (declare-function treesit-node-end "treesit")
+  (declare-function treesit-node-parent "treesit")
+  (declare-function treesit-node-parser "treesit")
+  (declare-function treesit-node-language "treesit")
+  (declare-function treesit-node-check "treesit")
+  (declare-function treesit-node-field-name "treesit")
+  (declare-function treesit-node-index "treesit")
+  (declare-function treesit-node-child-count "treesit")
+
+  (map-extras--define-map-type treesit-node "tree-sitter node"
+    "Tree-sitter nodes"
+    ((type (treesit-node-type map))
+     (start (treesit-node-start map))
+     (end (treesit-node-end map))
+     (parent (treesit-node-parent map))
+     (parser (treesit-node-parser map))
+     (language (treesit-node-language map))
+     (named (treesit-node-check map 'named))
+     (missing (treesit-node-check map 'missing))
+     (extra (treesit-node-check map 'extra))
+     (has-error (treesit-node-check map 'has-error))
+     (outdated (treesit-node-check map 'outdated))
+     (live (treesit-node-check map 'live))
+     (field-name (treesit-node-field-name map))
+     (index (treesit-node-index map))
+     (child-count (treesit-node-child-count map)))
+    nil
+    "Only cheap structural keys here: `treesit-node-text' and
+`treesit-node-children' are deliberately excluded from iteration; call
+them directly when needed."))
 
 ;;; Macros
 

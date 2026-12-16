@@ -12,23 +12,24 @@ Treat Emacs Lisp objects as maps: ~map-extras~ teaches the built-in [[https://ww
 
 * Supported types and keys
 
-| Type           | Keys (~map-elt~)                                                                                  | Writable via ~map-put!~                                    |
-|----------------+---------------------------------------------------------------------------------------------------+------------------------------------------------------------|
-| buffer         | ~name file-name point size window process narrowed directory major-mode last-name~                | ~name~, ~directory~                                        |
-| overlay        | ~start end buffer properties~                                                                     | structural keys; any other key becomes an overlay property |
-| window         | ~buffer left right point parameters start cursor-type~                                            | ~cursor-type~                                              |
-| process        | ~name id plist status buffer filter sentinel contact command mark~                                | ~filter~, ~sentinel~                                       |
-| frame          | ~name title visible width height selected id deletable use-time initial~                          | read-only                                                  |
-| thread         | ~name live buffer-disposition~                                                                    | ~buffer-disposition~                                       |
-| keymap         | bound events (single events only, shallow)                                                        | ~define-key~                                               |
-| char-table     | character codes, ~(FROM . TO)~ ranges                                                             | characters and ranges                                      |
-| marker         | ~position buffer last-position~                                                                   | read-only                                                  |
-| ~url~          | ~type user password host portspec filename target attributes~                                     | all keys                                                   |
-| ~ts~           | ~year month day hour minute second~                                                               | read-only                                                  |
-| EIEIO          | public, bound slots                                                                               | public slots                                               |
-| ~cl-defstruct~ | slots, via ~map-extras-define-for-struct~                                                         | opt-in (~writable~ argument)                               |
+| Type           | Keys (~map-elt~)                                                                                                 | Writable via ~map-put!~                                    |
+|----------------+------------------------------------------------------------------------------------------------------------------+------------------------------------------------------------|
+| buffer         | ~name file-name point size window process narrowed directory major-mode last-name~                               | ~name~, ~directory~                                        |
+| overlay        | ~start end buffer properties~                                                                                    | structural keys; any other key becomes an overlay property |
+| window         | ~buffer left right point parameters start cursor-type~                                                           | ~cursor-type~                                              |
+| process        | ~name id plist status buffer filter sentinel contact command mark~                                               | ~filter~, ~sentinel~                                       |
+| frame          | ~name title visible width height selected id deletable use-time initial~                                         | read-only                                                  |
+| thread         | ~name live buffer-disposition~                                                                                   | ~buffer-disposition~                                       |
+| keymap         | bound events (single events only, shallow)                                                                       | ~define-key~                                               |
+| char-table     | character codes, ~(FROM . TO)~ ranges                                                                            | characters and ranges                                      |
+| marker         | ~position buffer last-position~                                                                                  | read-only                                                  |
+| ~url~          | ~type user password host portspec filename target attributes~                                                    | all keys                                                   |
+| ~ts~           | ~year month day hour minute second~                                                                              | read-only                                                  |
+| ~treesit-node~ | ~type start end parent parser language named missing extra has-error outdated live field-name index child-count~ | read-only                                                  |
+| EIEIO          | public, bound slots                                                                                              | public slots                                               |
+| ~cl-defstruct~ | slots, via ~map-extras-define-for-struct~                                                                        | opt-in (~writable~ argument)                               |
 
-Deliberately excluded from iteration because they are expensive to compute: ~buffer-hash~, ~window-end~, ~process-attributes~, ~frame-parameters~, ~frame-position~, ~frame-monitor-attributes~ and the frame ~*pixel-*~ geometries.
+Deliberately excluded from iteration because they are expensive to compute: ~buffer-hash~, ~window-end~, ~process-attributes~, ~frame-parameters~, ~frame-position~, ~frame-monitor-attributes~, the frame ~*pixel-*~ geometries, ~treesit-node-text~ and ~treesit-node-children~.
 Call those accessors directly when you need them.
 
 * Semantics
@@ -81,7 +82,7 @@ Supported operations: ~mapp~, ~map-elt~, ~map-keys~, ~map-do~ and everything der
 
 * Installation
 
-Only built-in libraries are required (~map~, ~eieio~); Emacs 31.1 or later.
+Only built-in libraries are required (~map~, ~eieio~); tree-sitter nodes are supported when Emacs has tree-sitter. Emacs 31.1 or later.
 
 - With Nix: ~nix build .#map-extras~ (a flake is provided).
 - Otherwise: put ~map-extras.el~ on your ~load-path~ and ~(require 'map-extras)~.

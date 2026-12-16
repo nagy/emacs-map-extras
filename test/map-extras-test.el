@@ -580,6 +580,65 @@ objects are identities, not snapshots; use `map-pairs' instead."
     (map-do (lambda (k v) (push (cons k v) kv)) thing)
     (should (equal kv '((beta . 2) (alpha . 1))))))
 
+;;; Tree-sitter node maps
+
+(defun map-extras-tests--json-node ()
+  "Return the root tree-sitter node for a JSON document in the current buffer."
+  (insert "{\"a\": [1, 2]}")
+  (let* ((parser (treesit-parser-create 'json))
+         (root (treesit-parser-root-node parser)))
+    root))
+
+(ert-deftest map-extras-mapp-treesit-node ()
+  "`mapp' recognizes tree-sitter nodes."
+  (with-temp-buffer
+    (should (mapp (map-extras-tests--json-node)))))
+
+(ert-deftest map-extras-treesit-node-elt ()
+  "`map-elt' reads tree-sitter node attributes."
+  (with-temp-buffer
+    (let* ((root (map-extras-tests--json-node))
+           (object (treesit-node-child root 0 t))
+           (pair (treesit-node-child object 0 t))
+           (key (treesit-node-child pair 0)))
+      (should (equal (map-elt root 'type) "document"))
+      (should (= (map-elt root 'start) 1))
+      (should (= (map-elt root 'end) 14))
+      (should (eq (map-elt root 'parent) nil))
+      (should (eq (map-elt root 'parser) (treesit-node-parser root)))
+      (should (eq (map-elt root 'language) 'json))
+      (should (eq (map-elt root 'named) t))
+      (should (eq (map-elt root 'missing) nil))
+      (should (eq (map-elt root 'extra) nil))
+      (should (eq (map-elt root 'has-error) nil))
+      (should (eq (map-elt root 'outdated) nil))
+      (should (eq (map-elt root 'live) t))
+      (should (eq (map-elt root 'field-name) nil))
+      (should (= (map-elt root 'index) 0))
+      (should (= (map-elt root 'child-count) 1))
+      (should (eq (map-elt root 'nonexistent :sentinel) :sentinel))
+      (should (equal (map-elt key 'field-name) "key"))
+      (should (= (map-elt key 'index) 0))
+      (should (treesit-node-eq (map-elt key 'parent) pair)))))
+
+(ert-deftest map-extras-treesit-node-do-keys ()
+  "`map-do' visits every tree-sitter node key."
+  (with-temp-buffer
+    (let ((root (map-extras-tests--json-node)))
+      (let (keys)
+        (map-do (lambda (k _v) (push k keys)) root)
+        (dolist (key '(type start end parent parser language named missing
+                       extra has-error outdated live field-name index
+                       child-count))
+          (should (memq key keys))))
+      (should (= (map-length root) 15)))))
+
+(ert-deftest map-extras-treesit-node-put-errors ()
+  "`map-put!' on a tree-sitter node signals `user-error' (read-only)."
+  (with-temp-buffer
+    (let ((root (map-extras-tests--json-node)))
+      (should-error (map-put! root 'type "object") :type 'user-error))))
+
 ;;; ts maps
 
 (ert-deftest map-extras-ts-put-errors ()
@@ -741,34 +800,37 @@ It mirrors what `map-do' exposes."
   (require 'url-parse)
   (require 'ts)
   (with-temp-buffer
-    (insert "0123456789")
-    (let* ((buffer (current-buffer))
-           (overlay (make-overlay 2 5 buffer))
-           (process (start-process "map-extras-roundtrip" nil "sleep" "5"))
-           (objects
-            (list
-             buffer
-             overlay
-             (selected-window)
-             process
-             (selected-frame)
-             (car (all-threads))
-             map-extras-tests-keymap
-             (map-extras-tests--char-table)
-             (point-marker)
-             (url-generic-parse-url "https://user@example.com:8443/a#frag")
-             (ts-parse "2026-01-02 03:04:05")
-             (map-extras-tests-person :name "ada" :age 36)
-             (make-map-extras-tests-thing :alpha 1 :beta 2)
-             (map-extras-make-transformer-via-extension
-              (list (cons "foo-bar" 1)) "-bar"))))
-      (unwind-protect
-          (dolist (object objects)
-            (map-do
-             (lambda (key value)
-               (should (equal (map-elt object key) value)))
-             object))
-        (delete-process process)))))
+    (let ((node (map-extras-tests--json-node)))
+      (with-temp-buffer
+        (insert "0123456789")
+        (let* ((buffer (current-buffer))
+               (overlay (make-overlay 2 5 buffer))
+               (process (start-process "map-extras-roundtrip" nil "sleep" "5"))
+               (objects
+                (list
+                 buffer
+                 overlay
+                 (selected-window)
+                 process
+                 (selected-frame)
+                 (car (all-threads))
+                 map-extras-tests-keymap
+                 (map-extras-tests--char-table)
+                 (point-marker)
+                 (url-generic-parse-url "https://user@example.com:8443/a#frag")
+                 (ts-parse "2026-01-02 03:04:05")
+                 node
+                 (map-extras-tests-person :name "ada" :age 36)
+                 (make-map-extras-tests-thing :alpha 1 :beta 2)
+                 (map-extras-make-transformer-via-extension
+                  (list (cons "foo-bar" 1)) "-bar"))))
+          (unwind-protect
+              (dolist (object objects)
+                (map-do
+                 (lambda (key value)
+                   (should (equal (map-elt object key) value)))
+                 object))
+            (delete-process process)))))))
 
 (provide 'map-extras-test)
 ;;; map-extras-test.el ends here
