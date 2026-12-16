@@ -63,21 +63,6 @@
             # ERT loads a test file, it does not compile it, so a warning-only
             # defect in the suite would only fire on the line that runs.
             tests.byteCompile = true;
-
-            meta.longDescription = ''
-              More configuration for the built-in map.el.  Adds the
-              map.el generic functions `mapp', `map-do', `map-elt' and
-              `map-put!' to buffers, overlays, windows, frames,
-              processes, threads, keymaps, char-tables, markers, `url'
-              objects and `ts' timestamps, plus an EIEIO object helper.
-
-              Lookups default to `eq' for symbol and integer keys;
-              char-table keys are characters or ranges and are
-              dispatched directly.  Pass TESTFN explicitly for any
-              other key type.  The package also defines
-              `map-extras-transformer', a map that translates keys
-              before it reaches an underlying map.
-            '';
           };
         };
     };
