@@ -89,7 +89,7 @@ in and out:
 `map-extras-make-transformer-via-extension` returns a transformer
 over MAP that appends EXTENSION to every key on iteration and strips
 a trailing EXTENSION from lookup keys.  For full control, build one
-directly with `make-map-extras-transformer`, passing `:-inner`,
+directly with `make-map-extras-transformer`, passing `:inner`,
 `:key-from` (outer → inner key) and `:key-to` (inner → outer key).
 The inner map may also be a symbol, which is dereferenced via
 `symbol-value` at read time.

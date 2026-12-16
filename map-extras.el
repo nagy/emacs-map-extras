@@ -31,9 +31,12 @@
 ;;
 ;;  Teaches the map.el protocol to buffers, overlays, windows,
 ;;  processes, frames, threads, keymaps, char-tables, markers, `url'
-;;  objects, `ts' timestamps and EIEIO objects.  Lookups default to
-;;  `eq' for symbol and integer keys; char-table range keys are
-;;  dispatched directly.  Pass TESTFN explicitly for anything else.
+;;  objects, `ts' timestamps and EIEIO objects, plus
+;;  `map-extras-define-for-struct' and `map-extras-transformer'.
+;;  Lookups default to `eq' for symbol and integer keys; char-table
+;;  range keys are dispatched directly, and key-translating maps
+;;  delegate to their inner map.  Pass TESTFN explicitly for anything
+;;  else.
 ;;
 ;;; Code:
 
@@ -233,8 +236,6 @@ the iteration; call it directly when needed."
   (funcall function 'sentinel (process-sentinel map))
   (funcall function 'contact (process-contact map))
   (funcall function 'command (process-command map))
-  ;; `process-attributes' is a system call, deliberately excluded from
-  ;; the iteration; call it directly when needed.
   (funcall function 'mark (process-mark map)))
 
 (cl-defmethod map-elt ((map process) key &optional default testfn)
@@ -347,7 +348,6 @@ Threads are read-only maps; every key signals `user-error'."
   "Call FUNCTION on each event binding if MAP is a keymap; else defer.
 Shallow iteration: prefix keys appear with a subkeymap binding."
   (if (keymapp map)
-      ;; Shallow iteration: prefix keys appear with a subkeymap binding.
       (map-keymap (lambda (event binding)
                     (funcall function event binding))
                   map)
@@ -588,7 +588,7 @@ Unknown keys signal `user-error'."
 Timestamps are read-only maps; every key signals `user-error'."
     (user-error "Cannot write key %S to timestamp; timestamps are read-only" key)))
 
-;; macros
+;;; Macros
 
 (defmacro map-extras-define-for-struct (struct keys &optional writable)
   "Define `map.el' methods for `cl-defstruct' STRUCT with slots KEYS.
@@ -619,19 +619,19 @@ scan with that test."
            (_ (map-extras--elt key map default)))))
      ,@(when writable
          `((cl-defmethod map-put! ((map ,struct) key value &optional _testfn)
-             (cl-case key
+             (pcase key
                ,@(mapcar (lambda (slot)
-                           `(,slot (setf (,(intern (format "%s-%s" struct slot)) map)
-                                         value)))
+                           `(',slot (setf (,(intern (format "%s-%s" struct slot)) map)
+                                          value)))
                          keys)
-               (t (user-error "Cannot write key %S to %s" key ',struct))))))))
+               (_ (user-error "Cannot write key %S to %s" key ',struct))))))))
 
-(cl-defstruct map-extras-transformer -inner key-to key-from)
+(cl-defstruct map-extras-transformer inner key-to key-from)
 
 (defun map-extras--transformer-map (transformer)
   "Return the inner map of TRANSFORMER.
 An inner map given as a symbol is dereferenced via `symbol-value'."
-  (let ((inner (map-extras-transformer--inner transformer)))
+  (let ((inner (map-extras-transformer-inner transformer)))
     (if (symbolp inner)
         (symbol-value inner)
       inner)))
@@ -657,7 +657,7 @@ lookup."
 MAP is a map-extras-transformer."
   (map-do (lambda (key value)
             (funcall function
-                     (funcall (map-extras-transformer-key-from map) map key)
+                     (funcall (map-extras-transformer-key-to map) map key)
                      value))
           (map-extras--transformer-map map)))
 
@@ -668,9 +668,7 @@ searching MAP; iteration adds it to every inner key.  This avoids
 `string-remove-suffix' (subr-x), which is not always available at
 runtime."
   (make-map-extras-transformer
-   :-inner map
-   ;; Strip EXTENSION without `string-remove-suffix' (subr-x), which
-   ;; is not available at runtime in byte-compiled installs.
+   :inner map
    :key-from (lambda (_map key)
                (if (string-suffix-p extension key)
                    (substring key 0 (- (length key) (length extension)))
@@ -696,10 +694,9 @@ single dependency on that internal API lives in one place."
 
 (cl-defmethod map-do (function (map eieio-default-superclass))
   "Call FUNCTION on each public, bound slot of the EIEIO object MAP.
-Slots named --* are internal and unbound until set."
+Slots named --* are internal and hidden regardless of bound state."
   (dolist (slot (eieio-class-slots (eieio-object-class map)))
     (let ((name (map-extras--slot-name slot)))
-      ;; Slots named --* are internal and unbound until set.
       (unless (string-prefix-p "--" (symbol-name name))
         (when (slot-boundp map name)
           (funcall function name (eieio-oref map name)))))))
@@ -725,11 +722,6 @@ error too."
            (not (string-prefix-p "--" (symbol-name key))))
       (setf (eieio-oref map key) value)
     (user-error "Cannot write key %S to %s" key (eieio-object-class map))))
-
-;;; seq.el integrations
-
-;; frame -> list of windows
-;; `elfeed-feed-p' -> list of `elfeed-feed-entries'
 
 (provide 'map-extras)
 ;;; map-extras.el ends here

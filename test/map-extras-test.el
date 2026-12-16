@@ -545,19 +545,19 @@ objects are identities, not snapshots; use `map-pairs' instead."
           (list (cons "foo-bar" 1)) "-bar"))
         (kv nil))
     (map-do (lambda (k v) (push (cons k v) kv)) transformer)
-    (should (equal kv '(("foo" . 1))))))
+    (should (equal kv '(("foo-bar-bar" . 1))))))
 
 (ert-deftest map-extras-transformer-mapp ()
   "`mapp' recognizes map-extras-transformer objects."
   (should (mapp (make-map-extras-transformer
-                 :-inner (list (cons "a" 1))
+                 :inner (list (cons "a" 1))
                  :key-from #'identity
                  :key-to #'identity))))
 
 (ert-deftest map-extras-transformer-make ()
   "`make-map-extras-transformer' builds a working transformer."
   (let ((tr (make-map-extras-transformer
-             :-inner (list (cons "foo-bar" 1))
+             :inner (list (cons "foo-bar" 1))
              :key-from (lambda (_map key)
                          (if (string-suffix-p "-bar" key)
                              (substring key 0 (- (length key) 4))
@@ -659,6 +659,42 @@ It mirrors what `map-do' exposes."
           (should (eq (process-sentinel proc) #'ignore))
           (should (eq (map-elt proc 'sentinel) #'ignore)))
       (delete-process proc))))
+
+;;; Cross-type invariants
+
+(ert-deftest map-extras-do-elt-roundtrip ()
+  "Every pair yielded by `map-do' can be read back with `map-elt'."
+  (require 'url-parse)
+  (require 'ts)
+  (with-temp-buffer
+    (insert "0123456789")
+    (let* ((buffer (current-buffer))
+           (overlay (make-overlay 2 5 buffer))
+           (process (start-process "map-extras-roundtrip" nil "sleep" "5"))
+           (objects
+            (list
+             buffer
+             overlay
+             (selected-window)
+             process
+             (selected-frame)
+             (car (all-threads))
+             map-extras-tests-keymap
+             (map-extras-tests--char-table)
+             (point-marker)
+             (url-generic-parse-url "https://user@example.com:8443/a#frag")
+             (ts-parse "2026-01-02 03:04:05")
+             (map-extras-tests-person :name "ada" :age 36)
+             (make-map-extras-tests-thing :alpha 1 :beta 2)
+             (map-extras-make-transformer-via-extension
+              (list (cons "foo-bar" 1)) "-bar"))))
+      (unwind-protect
+          (dolist (object objects)
+            (map-do
+             (lambda (key value)
+               (should (equal (map-elt object key) value)))
+             object))
+        (delete-process process)))))
 
 (provide 'map-extras-test)
 ;;; map-extras-test.el ends here
